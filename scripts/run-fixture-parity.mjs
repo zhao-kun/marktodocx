@@ -5,6 +5,7 @@ import path from 'node:path';
 import process from 'node:process';
 
 import { compareDocxFiles, fileExists, formatDifferences, resolveFromRepoRoot } from './lib/docx-parity.mjs';
+import { validateDocxOoxml } from './lib/ooxml-validator.mjs';
 import {
   convertFixtureWithExtension,
   createExtensionSession,
@@ -121,10 +122,19 @@ async function main() {
       }
 
       const rerun = await convertFixtureWithExtension(session, fixture);
+      const rerunBuffer = Buffer.from(rerun.base64, 'base64');
       const tempOutputPath = path.resolve(path.dirname(manifestPath), `${fixture.id}.current.docx`);
-      await fs.writeFile(tempOutputPath, Buffer.from(rerun.base64, 'base64'));
+      await fs.writeFile(tempOutputPath, rerunBuffer);
 
       try {
+        const ooxmlErrors = await validateDocxOoxml(rerunBuffer);
+        if (ooxmlErrors.length > 0) {
+          failures.push({
+            id: fixture.id,
+            message: `OOXML validation errors:\n- ${ooxmlErrors.join('\n- ')}`,
+          });
+        }
+
         const differences = await compareDocxFiles(tempOutputPath, goldenDocxPath);
         if (differences.length > 0) {
           failures.push({

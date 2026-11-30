@@ -3,10 +3,11 @@ import { fileURLToPath } from 'node:url';
 
 import puppeteer from 'puppeteer';
 import {
-  FLOWCHART_NODE_SPACING,
-  FLOWCHART_RANK_SPACING,
-  FLOWCHART_WRAPPING_WIDTH,
   MERMAID_RENDER_SCALE,
+  buildMermaidImageTag,
+  computeMermaidCanvasDimensions,
+  computeMermaidDisplayDimensions,
+  renderMermaidSvg,
   resolveDocumentLayout,
 } from '@marktodocx/core';
 
@@ -26,24 +27,6 @@ const MERMAID_FONT_STACK = [
 
 let bundledMermaidFontFaceCssPromise;
 
-function getMermaidConfig() {
-  return {
-    startOnLoad: false,
-    theme: 'default',
-    securityLevel: 'loose',
-    markdownAutoWrap: true,
-    fontFamily: MERMAID_FONT_STACK,
-    flowchart: {
-      htmlLabels: true,
-      curve: 'linear',
-      wrappingWidth: FLOWCHART_WRAPPING_WIDTH,
-      nodeSpacing: FLOWCHART_NODE_SPACING,
-      rankSpacing: FLOWCHART_RANK_SPACING,
-      padding: 10,
-    },
-  };
-}
-
 function diagramNeedsBundledCjkFont(code) {
   return /[\u3000-\u303F\u3400-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/.test(code);
 }
@@ -62,14 +45,6 @@ function getDefaultLaunchOptions({
     headless: 'new',
     args: mergedArgs,
   };
-}
-
-function getMermaidBundlePath() {
-  if (typeof import.meta.resolve === 'function') {
-    return fileURLToPath(import.meta.resolve('mermaid/dist/mermaid.min.js'));
-  }
-
-  return fileURLToPath(new URL('../../../node_modules/mermaid/dist/mermaid.min.js', import.meta.url));
 }
 
 function getBundledNotoSansScFontPath(fileName) {
@@ -106,8 +81,9 @@ async function getBundledMermaidFontFaceCss() {
         '  font-weight: 400;',
         `  src: url(${JSON.stringify(cjkFontDataUri)}) format('woff2');`,
         '}',
-        ':root {',
+        ':root, svg {',
         `  --marktodocx-mermaid-font-family: ${MERMAID_FONT_STACK};`,
+        `  --pele-font: ${MERMAID_FONT_STACK};`,
         '}',
         'svg, svg *, text, tspan, foreignObject, foreignObject *, body, div, span, p {',
         '  font-family: var(--marktodocx-mermaid-font-family) !important;',
@@ -117,14 +93,6 @@ async function getBundledMermaidFontFaceCss() {
   }
 
   return bundledMermaidFontFaceCssPromise;
-}
-
-function renderImageTag(artifact, index) {
-  return [
-    '<div class="mermaid-diagram">',
-    `  <img src="${artifact.pngDataUri}" alt="Mermaid diagram ${index + 1}" width="${artifact.displayWidth}" height="${artifact.displayHeight}" style="width: ${artifact.displayWidth}px; height: ${artifact.displayHeight}px;" />`,
-    '</div>',
-  ].join('\n');
 }
 
 export async function createPuppeteerMermaidRenderer({
@@ -142,46 +110,27 @@ export async function createPuppeteerMermaidRenderer({
   const page = await browser.newPage();
   await page.setViewport(viewport);
   await page.goto('about:blank');
-  await page.addScriptTag({ path: getMermaidBundlePath() });
 
   async function renderArtifacts(code, index, layoutMetrics = resolveDocumentLayout()) {
+    const { svg, width, height } = renderMermaidSvg(code, index);
+    const {
+      naturalWidth,
+      naturalHeight,
+      canvasWidth,
+      canvasHeight,
+    } = computeMermaidCanvasDimensions(width, height, MERMAID_RENDER_SCALE);
+    const { displayWidth, displayHeight } = computeMermaidDisplayDimensions(
+      naturalWidth,
+      naturalHeight,
+      layoutMetrics
+    );
+
     const bundledMermaidFontFaceCss = diagramNeedsBundledCjkFont(code)
       ? await getBundledMermaidFontFaceCss()
       : '';
 
-    return page.evaluate(
-      async ({ code, index, layoutMetrics, mermaidConfig, scale, bundledMermaidFontFaceCss }) => {
-        function findTrimBounds(imageData) {
-          const { width, height, data } = imageData;
-          let top = height;
-          let bottom = 0;
-          let left = width;
-          let right = 0;
-
-          for (let y = 0; y < height; y += 1) {
-            for (let x = 0; x < width; x += 1) {
-              const alpha = data[(y * width + x) * 4 + 3];
-              if (alpha > 0) {
-                if (y < top) top = y;
-                if (y > bottom) bottom = y;
-                if (x < left) left = x;
-                if (x > right) right = x;
-              }
-            }
-          }
-
-          if (top > bottom || left > right) {
-            return { top: 0, left: 0, width, height };
-          }
-
-          return {
-            top,
-            left,
-            width: right - left + 1,
-            height: bottom - top + 1,
-          };
-        }
-
+    const rasterized = await page.evaluate(
+      async ({ svgSource, canvasWidth: widthPx, canvasHeight: heightPx, bundledMermaidFontFaceCss: fontFaceCss }) => {
         function loadSvgAsImage(svgString) {
           return new Promise((resolve, reject) => {
             const encoded = encodeURIComponent(svgString);
@@ -193,40 +142,13 @@ export async function createPuppeteerMermaidRenderer({
           });
         }
 
-        function extractSvgDimensions(svg) {
-          const parser = new DOMParser();
-          const svgDoc = parser.parseFromString(svg, 'image/svg+xml');
-          const svgEl = svgDoc.documentElement;
-
-          let svgWidth;
-          let svgHeight;
-          const viewBox = svgEl.getAttribute('viewBox');
-          if (viewBox) {
-            const parts = viewBox.split(/[\s,]+/);
-            svgWidth = Number.parseFloat(parts[2]);
-            svgHeight = Number.parseFloat(parts[3]);
-          }
-
-          if (!svgWidth || !svgHeight) {
-            const rawWidth = svgEl.getAttribute('width');
-            const rawHeight = svgEl.getAttribute('height');
-            if (rawWidth && /^[\d.]+$/.test(rawWidth)) svgWidth = Number.parseFloat(rawWidth);
-            if (rawHeight && /^[\d.]+$/.test(rawHeight)) svgHeight = Number.parseFloat(rawHeight);
-          }
-
-          return {
-            svgWidth: svgWidth || 800,
-            svgHeight: svgHeight || 600,
-          };
-        }
-
-        function injectSvgFontFaceStyles(svg, fontFaceCss) {
-          if (typeof fontFaceCss !== 'string' || fontFaceCss.trim() === '') {
-            return svg;
+        function injectSvgFontFaceStyles(rawSvg, css) {
+          if (typeof css !== 'string' || css.trim() === '') {
+            return rawSvg;
           }
 
           const parser = new DOMParser();
-          const svgDoc = parser.parseFromString(svg, 'image/svg+xml');
+          const svgDoc = parser.parseFromString(rawSvg, 'image/svg+xml');
           const svgEl = svgDoc.documentElement;
           const namespaceUri = 'http://www.w3.org/2000/svg';
           let defs = svgEl.querySelector('defs');
@@ -238,67 +160,43 @@ export async function createPuppeteerMermaidRenderer({
 
           const styleEl = svgDoc.createElementNS(namespaceUri, 'style');
           styleEl.setAttribute('type', 'text/css');
-          styleEl.textContent = fontFaceCss;
+          styleEl.textContent = css;
           defs.prepend(styleEl);
 
           return new XMLSerializer().serializeToString(svgEl);
         }
 
-        const mermaidApi = window.mermaid;
-        mermaidApi.initialize(mermaidConfig);
-        const { svg } = await mermaidApi.render(`marktodocx-node-mermaid-${index}`, code);
-        const resolvedSvg = injectSvgFontFaceStyles(svg, bundledMermaidFontFaceCss);
-        const { svgWidth, svgHeight } = extractSvgDimensions(resolvedSvg);
-        const canvasWidth = Math.ceil(svgWidth * scale);
-        const canvasHeight = Math.ceil(svgHeight * scale);
+        const resolvedSvg = injectSvgFontFaceStyles(svgSource, fontFaceCss);
         const image = await loadSvgAsImage(resolvedSvg);
 
         const canvas = document.createElement('canvas');
-        canvas.width = canvasWidth;
-        canvas.height = canvasHeight;
-        const context = canvas.getContext('2d', { willReadFrequently: true });
-        context.clearRect(0, 0, canvasWidth, canvasHeight);
-        context.drawImage(image, 0, 0, canvasWidth, canvasHeight);
-
-        const bounds = findTrimBounds(context.getImageData(0, 0, canvasWidth, canvasHeight));
-        const trimmedCanvas = document.createElement('canvas');
-        trimmedCanvas.width = bounds.width;
-        trimmedCanvas.height = bounds.height;
-        const trimmedContext = trimmedCanvas.getContext('2d');
-        trimmedContext.putImageData(
-          context.getImageData(bounds.left, bounds.top, bounds.width, bounds.height),
-          0,
-          0
-        );
-
-        const naturalWidth = Math.round(bounds.width / scale);
-        const naturalHeight = Math.round(bounds.height / scale);
-        let displayWidth = Math.min(naturalWidth, layoutMetrics.contentWidthPx);
-        let displayHeight = Math.round(naturalHeight * (displayWidth / naturalWidth));
-
-        if (displayHeight > layoutMetrics.contentHeightPx) {
-          displayHeight = layoutMetrics.contentHeightPx;
-          displayWidth = Math.round(naturalWidth * (displayHeight / naturalHeight));
-        }
+        canvas.width = widthPx;
+        canvas.height = heightPx;
+        const context = canvas.getContext('2d');
+        context.clearRect(0, 0, widthPx, heightPx);
+        context.drawImage(image, 0, 0, widthPx, heightPx);
 
         return {
           svg: resolvedSvg,
-          pngDataUri: trimmedCanvas.toDataURL('image/png'),
-          naturalWidth,
-          naturalHeight,
-          displayWidth,
-          displayHeight,
+          pngDataUri: canvas.toDataURL('image/png'),
         };
       },
       {
-        code,
-        index,
-        layoutMetrics,
-        mermaidConfig: getMermaidConfig(),
-        scale: MERMAID_RENDER_SCALE,
+        svgSource: svg,
+        canvasWidth,
+        canvasHeight,
         bundledMermaidFontFaceCss,
       }
     );
+
+    return {
+      svg: rasterized.svg,
+      pngDataUri: rasterized.pngDataUri,
+      naturalWidth,
+      naturalHeight,
+      displayWidth,
+      displayHeight,
+    };
   }
 
   return {
@@ -307,7 +205,7 @@ export async function createPuppeteerMermaidRenderer({
     },
     async renderMermaidToImageTag(code, index, layoutMetrics = resolveDocumentLayout()) {
       const artifact = await renderArtifacts(code, index, layoutMetrics);
-      return renderImageTag(artifact, index);
+      return buildMermaidImageTag(artifact.pngDataUri, artifact.displayWidth, artifact.displayHeight, index);
     },
     async close() {
       await page.close();

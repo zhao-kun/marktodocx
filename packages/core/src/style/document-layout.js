@@ -1,9 +1,9 @@
 import { DOCX_PAGE_SIZE, TWIPS_PER_PIXEL } from '../constants.js';
 
 const MARGIN_PRESETS = {
-  default: { top: 1080, right: 900, bottom: 1080, left: 900 },
-  compact: { top: 720, right: 720, bottom: 720, left: 720 },
-  wide: { top: 1440, right: 1440, bottom: 1440, left: 1440 },
+  default: { top: 1080, right: 900, bottom: 1080, left: 900, header: 720, footer: 720, gutter: 0 },
+  compact: { top: 720, right: 720, bottom: 720, left: 720, header: 720, footer: 720, gutter: 0 },
+  wide: { top: 1440, right: 1440, bottom: 1440, left: 1440, header: 720, footer: 720, gutter: 0 },
 };
 
 export const DOCUMENT_MARGIN_PRESET_ORDER = ['default', 'compact', 'wide'];

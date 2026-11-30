@@ -2,6 +2,110 @@ import { getDomAdapter, getDomNodeTypes } from '../contracts/runtime.js';
 import { resolveDocumentLayout } from '../style/document-layout.js';
 import { resolveDocumentStyle } from '../style/document-style.js';
 
+const TABLE_CELL_BLOCK_TAGS = new Set([
+  'ADDRESS',
+  'ARTICLE',
+  'ASIDE',
+  'BLOCKQUOTE',
+  'DD',
+  'DETAILS',
+  'DIALOG',
+  'DIV',
+  'DL',
+  'DT',
+  'FIELDSET',
+  'FIGCAPTION',
+  'FIGURE',
+  'FOOTER',
+  'FORM',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'HEADER',
+  'HGROUP',
+  'HR',
+  'LI',
+  'MAIN',
+  'NAV',
+  'OL',
+  'P',
+  'PRE',
+  'SECTION',
+  'TABLE',
+  'UL',
+]);
+
+function isTableCellBlockElement(node, nodeCtor) {
+  return node.nodeType === nodeCtor.ELEMENT_NODE && TABLE_CELL_BLOCK_TAGS.has(node.tagName);
+}
+
+function getOwningTable(cell) {
+  let parent = cell.parentNode;
+  while (parent) {
+    if (parent.tagName === 'TABLE') {
+      return parent;
+    }
+    parent = parent.parentNode;
+  }
+  return null;
+}
+
+function wrapTableCellInlineChildren(cell, doc, nodeCtor) {
+  const childNodes = [...cell.childNodes];
+  if (childNodes.length === 0) {
+    return;
+  }
+
+  const hasInlineChild = childNodes.some((node) => {
+    if (isTableCellBlockElement(node, nodeCtor)) {
+      return false;
+    }
+    return !(node.nodeType === nodeCtor.TEXT_NODE && !node.nodeValue.trim());
+  });
+  if (!hasInlineChild) {
+    return;
+  }
+
+  const fragment = doc.createDocumentFragment();
+  let inlineBuffer = [];
+
+  function flushInlineBuffer() {
+    if (inlineBuffer.length === 0) {
+      return;
+    }
+
+    const hasMeaningfulContent = inlineBuffer.some(
+      (node) => !(node.nodeType === nodeCtor.TEXT_NODE && !node.nodeValue.trim())
+    );
+
+    if (hasMeaningfulContent) {
+      const paragraph = doc.createElement('p');
+      for (const inlineNode of inlineBuffer) {
+        paragraph.appendChild(inlineNode.cloneNode(true));
+      }
+      fragment.appendChild(paragraph);
+    }
+
+    inlineBuffer = [];
+  }
+
+  for (const childNode of childNodes) {
+    if (isTableCellBlockElement(childNode, nodeCtor)) {
+      flushInlineBuffer();
+      fragment.appendChild(childNode.cloneNode(true));
+      continue;
+    }
+    inlineBuffer.push(childNode);
+  }
+  flushInlineBuffer();
+
+  cell.innerHTML = '';
+  cell.appendChild(fragment);
+}
+
 function getTableCellSpan(cell) {
   const colspan = Number.parseInt(cell.getAttribute('colspan') || '1', 10);
   return Number.isFinite(colspan) && colspan > 0 ? colspan : 1;
@@ -172,7 +276,8 @@ export function normalizeTables(
     table.style.tableLayout = 'fixed';
     table.style.borderCollapse = 'collapse';
 
-    const cells = [...table.querySelectorAll('th, td')];
+    const cells = [...table.querySelectorAll('th, td')]
+      .filter((cell) => getOwningTable(cell) === table);
     for (const cell of cells) {
       const span = getTableCellSpan(cell);
       const cellWidthPx = Math.max(
@@ -192,6 +297,8 @@ export function normalizeTables(
         cell.style.color = resolvedStyle.tables.headerTextColor;
         cell.style.fontWeight = '700';
       }
+
+      wrapTableCellInlineChildren(cell, doc, Node);
     }
   }
 

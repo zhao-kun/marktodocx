@@ -18,6 +18,7 @@ const repoPackagePath = path.resolve(process.cwd(), 'package.json');
 const extensionPackagePath = path.resolve(process.cwd(), 'apps', 'chrome-extension', 'package.json');
 const corePackagePath = path.resolve(process.cwd(), 'packages/core', 'package.json');
 const runtimeBrowserPackagePath = path.resolve(process.cwd(), 'packages/runtime-browser', 'package.json');
+const runtimeNodeMermaidPackagePath = path.resolve(process.cwd(), 'packages/runtime-node-mermaid', 'package.json');
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -123,26 +124,45 @@ export async function buildImageMap(rootDir) {
 
 export async function verifyPinnedMermaidVersion() {
   const versions = await verifySharedDependencyVersions();
-  const repoVersion = versions.mermaid?.root || null;
-  const browserRuntimeVersion = versions.mermaid?.runtimeBrowser || null;
-  const extensionVersion = versions.mermaid?.extension || null;
+  const repoVersion = versions.pele?.root || null;
+  const coreVersion = versions.pele?.core || null;
+  const browserRuntimeVersion = versions.pele?.runtimeBrowser || null;
+  const extensionVersion = versions.pele?.extension || null;
+  const legacyMermaidDeclarations = Object.entries(versions.mermaid || {});
 
-  if (!repoVersion || !browserRuntimeVersion) {
-    throw new Error('Both the repository root and the browser runtime package must declare a Mermaid dependency.');
+  if (legacyMermaidDeclarations.length > 0) {
+    throw new Error(
+      `Legacy mermaid package declarations remain (${legacyMermaidDeclarations.map(([name, version]) => `${name}=${version}`).join(', ')}). Use pele via @marktodocx/core instead.`
+    );
+  }
+
+  if (!repoVersion || !coreVersion) {
+    throw new Error('Both the repository root and @marktodocx/core must declare a pinned pele dependency.');
+  }
+
+  if (browserRuntimeVersion) {
+    throw new Error('@marktodocx/runtime-browser should consume pele through @marktodocx/core instead of declaring it directly.');
   }
 
   if (extensionVersion) {
-    throw new Error('The extension package should not declare Mermaid directly. Depend on @marktodocx/runtime-browser instead.');
+    throw new Error('The extension package should not declare pele directly. Depend on @marktodocx/core / @marktodocx/runtime-browser instead.');
   }
 
-  return { repoVersion, browserRuntimeVersion };
+  return { repoVersion, coreVersion };
 }
 
 export async function verifySharedDependencyVersions() {
-  const [repoPackageJson, corePackageJson, runtimeBrowserPackageJson, extensionPackageJson] = await Promise.all([
+  const [
+    repoPackageJson,
+    corePackageJson,
+    runtimeBrowserPackageJson,
+    runtimeNodeMermaidPackageJson,
+    extensionPackageJson,
+  ] = await Promise.all([
     readJson(repoPackagePath),
     readJson(corePackagePath),
     readJson(runtimeBrowserPackagePath),
+    readJson(runtimeNodeMermaidPackagePath),
     readJson(extensionPackagePath),
   ]);
 
@@ -150,9 +170,10 @@ export async function verifySharedDependencyVersions() {
     root: repoPackageJson,
     core: corePackageJson,
     runtimeBrowser: runtimeBrowserPackageJson,
+    runtimeNodeMermaid: runtimeNodeMermaidPackageJson,
     extension: extensionPackageJson,
   };
-  const packageNames = ['mermaid', 'html-to-docx', 'markdown-it', 'jszip', 'highlight.js'];
+  const packageNames = ['pele', 'mermaid', 'html-to-docx', 'markdown-it', 'jszip', 'highlight.js'];
   const results = {};
   const mismatches = [];
 

@@ -70,7 +70,7 @@ function findExternalImageUrls(markdown) {
 function downloadImage(url) {
   return new Promise((resolve, reject) => {
     https.get(url, { timeout: 15000 }, (response) => {
-      if (response.statusCode >= 200 && response.statusCode < 400) {
+      if (response.statusCode >= 200 && response.statusCode < 300) {
         const chunks = [];
         response.on('data', (chunk) => chunks.push(chunk));
         response.on('end', () => {

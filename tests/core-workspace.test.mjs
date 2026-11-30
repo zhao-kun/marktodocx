@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import { promisify } from 'node:util';
 
 import { JSDOM } from 'jsdom';
+import JSZip from 'jszip';
 
 import {
   BODY_FONT_FAMILY_OPTIONS,
@@ -26,11 +27,13 @@ import {
   inlineLocalImages,
   normalizeStyleOptions,
   normalizeTables,
+  renderMermaidSvg,
   resolveDocumentLayout,
   resolveDocumentStyle,
 } from '@marktodocx/core';
 
 import { createJsdomDomAdapter as createRuntimeNodeJsdomDomAdapter } from '@marktodocx/runtime-node';
+import { validateDocxOoxml } from '../scripts/lib/ooxml-validator.mjs';
 
 const execFile = promisify(execFileCallback);
 
@@ -250,4 +253,81 @@ test('docx generator requires Buffer on the DOCX execution path in browser-like 
   `);
   assert.equal(restoredBuffer.ok, true);
   assert.equal(restoredBuffer.stdout, 'ok');
+});
+
+test('renderMermaidSvg renders deterministic Pele SVGs for flowcharts, sequence diagrams, and CJK labels', () => {
+  const flow = renderMermaidSvg('flowchart TD\n  A[Start] --> B[End]\n', 0);
+  const flowRepeat = renderMermaidSvg('flowchart TD\n  A[Start] --> B[End]\n', 0);
+  const sequence = renderMermaidSvg('sequenceDiagram\n  Alice->>Bob: Hello\n', 1);
+  const cjk = renderMermaidSvg('flowchart TD\n  A[事故分析] --> B[恢复服务]\n', 2);
+
+  assert.equal(flow.svg, flowRepeat.svg);
+  assert.match(flow.svg, /class="pele /);
+  assert.equal(flow.width > 0 && flow.height > 0, true);
+  assert.equal(sequence.type, 'sequence');
+  assert.match(cjk.svg, /事故分析/);
+  assert.throws(() => renderMermaidSvg('not a valid mermaid diagram syntax !!!', 0));
+});
+
+test('table inline backtick code stays within a single paragraph across DOM adapters and generated DOCX', async () => {
+  const resolvedStyle = resolveDocumentStyle(DEFAULT_STYLE_OPTIONS);
+  const layout = resolveDocumentLayout(resolvedStyle.page.marginPreset);
+  const md = createMarkdownRenderer(resolvedStyle);
+  const markdown = [
+    '| Key | Value |',
+    '| :--- | ---: |',
+    '| `only_code` | `leading` followed by text |',
+    '| 层数（`L`） | **bold** and `inline_flag` |',
+    '| `line1`<br>line2 | `a` and `b` |',
+  ].join('\n');
+
+  const rawHtml = md.render(markdown);
+  const jsdomNormalized = normalizeTables(rawHtml, resolvedStyle, layout, createJsdomRuntime());
+  const domParserNormalized = normalizeTables(rawHtml, resolvedStyle, layout, createDomParserRuntime());
+  assert.equal(jsdomNormalized, domParserNormalized);
+
+  const htmlDoc = buildHtmlDocument(jsdomNormalized, resolvedStyle);
+  const docxBytes = await generateDocx(htmlDoc, resolvedStyle, layout);
+  assert.deepEqual(await validateDocxOoxml(docxBytes), []);
+
+  const zip = await JSZip.loadAsync(docxBytes);
+  const documentXml = await zip.file('word/document.xml').async('string');
+  const cells = [...documentXml.matchAll(/<w:tc>[\s\S]*?<\/w:tc>/g)].map((match) => match[0]);
+
+  assert.equal(cells.length, 8);
+  for (const cell of cells) {
+    const paragraphCount = (cell.match(/<w:p(?:\s|>|\/)/g) || []).length;
+    assert.equal(paragraphCount, 1, `Expected 1 paragraph in table cell, got ${paragraphCount}:\n${cell}`);
+  }
+});
+
+test('generateDocx produces Microsoft Word compliant OOXML for blockquotes, tables, and images', async () => {
+  const resolvedStyle = resolveDocumentStyle(DEFAULT_STYLE_OPTIONS);
+  const layout = resolveDocumentLayout(resolvedStyle.page.marginPreset);
+  const md = createMarkdownRenderer(resolvedStyle);
+  const oneByOnePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0ioAAAAASUVORK5CYII=';
+  const mermaidFragment = `<div class="mermaid-diagram">\n  <img src="${oneByOnePng}" alt="Mermaid diagram 1" width="1" height="1" style="width: 1px; height: 1px;" />\n</div>`;
+  const markdown = [
+    '# OOXML Compliance Test',
+    '',
+    '> Blockquote line 1',
+    '> Blockquote line 2',
+    '',
+    '| A | B | C |',
+    '| --- | --- | --- |',
+    '| `x` y | 2 | 3 |',
+    '',
+    '```mermaid',
+    'flowchart TD',
+    '  A --> B',
+    '```',
+  ].join('\n');
+
+  const rendered = md.render(markdown, { renderedMermaid: [mermaidFragment] });
+  const normalized = normalizeTables(rendered, resolvedStyle, layout, createJsdomRuntime());
+  const htmlDoc = buildHtmlDocument(normalized, resolvedStyle);
+  const docxBytes = await generateDocx(htmlDoc, resolvedStyle, layout);
+
+  const errors = await validateDocxOoxml(docxBytes);
+  assert.deepEqual(errors, []);
 });

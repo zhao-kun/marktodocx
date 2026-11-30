@@ -10,7 +10,6 @@
     "build": "node ./scripts/build-check.mjs"
   },
   "dependencies": {
-    "@marktodocx/core": "0.1.0",
-    "mermaid": "^11.14.0"
+    "@marktodocx/core": "0.1.0"
   }
 }

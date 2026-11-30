@@ -16,6 +16,7 @@ import {
   loadDocxEntriesFromBuffer,
   normalizeDocxXml,
 } from '../scripts/lib/docx-parity.mjs';
+import { validateDocxOoxml } from '../scripts/lib/ooxml-validator.mjs';
 
 async function buildZipBuffer(entryMap) {
   const zip = new JSZip();
@@ -286,4 +287,36 @@ test('formatDifferences includes useful detail for mixed diff reasons', () => {
   assert.equal(output.includes('binary-diff (ccc/10 bytes vs ddd/12 bytes)'), true);
   assert.equal(output.includes('missing-left'), true);
   assert.equal(output.includes('type-mismatch (xml vs binary)'), true);
+});
+
+test('validateDocxOoxml flags Microsoft Word breaking OOXML defects', async () => {
+  const brokenDocx = await buildZipBuffer({
+    '[Content_Types].xml': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="png" ContentType="image/png"/></Types>',
+    'word/_rels/document.xml.rels': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/orphan.gif"/></Relationships>',
+    'word/media/orphan.gif': Buffer.from('GIF89a'),
+    'word/document.xml': [
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">',
+      '<w:body>',
+      '<w:sectPr><w:pgMar w:top="1080" w:right="900" w:bottom="1080" w:left="900" w:header="undefined" w:footer="undefined" w:gutter="undefined"/></w:sectPr>',
+      '<w:tbl>',
+      '<w:tblPr><w:tblBorders><w:top w:val="single" w:sz="2"/></w:tblBorders><w:tblW w:w="1000" w:type="dxa"/></w:tblPr>',
+      '<w:tblGrid><w:gridCol w:w="333.33"/></w:tblGrid>',
+      '<w:tr><w:tc><w:tcPr><w:shd w:val="clear" w:fill="efefef"/><w:tcBorders><w:top w:val="single" w:sz="none"/></w:tcBorders></w:tcPr><w:p/></w:tc></w:tr>',
+      '<w:tblGrid><w:gridCol w:w="333.33"/></w:tblGrid>',
+      '</w:tbl>',
+      '</w:body>',
+      '</w:document>',
+    ].join(''),
+  });
+
+  const errors = await validateDocxOoxml(brokenDocx);
+  assert.equal(errors.some((e) => e.includes('w:header="undefined"')), true);
+  assert.equal(errors.some((e) => e.includes('final child of <w:body>')), true);
+  assert.equal(errors.some((e) => e.includes('2 <w:tblGrid>')), true);
+  assert.equal(errors.some((e) => e.includes('333.33')), true);
+  assert.equal(errors.some((e) => e.includes('w:sz="none"')), true);
+  assert.equal(errors.some((e) => e.includes('ECMA-376 element order')), true);
+  assert.equal(errors.some((e) => e.includes('orphaned image relationship')), true);
+  assert.equal(errors.some((e) => e.includes('.gif')), true);
 });
