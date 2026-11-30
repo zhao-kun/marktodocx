@@ -12,14 +12,14 @@ This document started as a forward-looking design. Parts of it are now implement
 
 The following pieces now exist in code rather than only in design:
 
-- `@marktodocx/core` exposes shared style, layout, markdown, HTML, DOCX, and runtime-contract utilities.
-- `@marktodocx/runtime-browser` now exists as a real workspace package with a native DOM adapter, image-map helper, browser Mermaid renderer, and browser conversion composition entry point.
+- `@marktodocx/core` exposes shared style, layout, markdown, Pele-based Mermaid SVG rendering, HTML normalization, OOXML sanitization / DOCX generation, and runtime-contract utilities.
+- `@marktodocx/runtime-browser` now exists as a real workspace package with a native DOM adapter, image-map helper, browser Canvas rasterizer for Pele Mermaid SVGs, and browser conversion composition entry point.
 - `@marktodocx/runtime-node` now exists as an initial workspace package with an explicit Node DOM adapter, filesystem image handling, and a Node conversion composition entry point.
 - Style options are normalized and validated centrally rather than being treated as host-local loose objects.
 - The extension now routes live browser-host conversion through `@marktodocx/runtime-browser`, while compatibility shims remain for the still-thin host surface.
-- Golden fixture parity is driven by `test-markdown/__golden__/manifest.json` and the parity scripts rather than by ad hoc fixture comparison.
-- Mermaid parity is checked structurally through shared metadata conventions and visual baselines, with explicit handling for expected raster drift versus unacceptable semantic drift.
-- Regression coverage now includes targeted fixtures for blockquote rendering, style propagation, and page overflow behavior.
+- Golden fixture parity is driven by `test-markdown/__golden__/manifest.json` and the parity scripts rather than by ad hoc fixture comparison, and includes automated Microsoft Word OOXML schema validation (`scripts/lib/ooxml-validator.mjs`).
+- Mermaid diagrams are rendered to canonical SVG by `pele` (`obsidianmd/pele`) in `@marktodocx/core` using a deterministic pure-JS text measurer so browser and Node hosts produce identical SVGs and DOCX extents; host runtimes only rasterize the SVG to PNG.
+- Regression coverage now includes targeted fixtures for blockquote rendering, style propagation, page overflow behavior, and inline backtick code inside tables (`table-inline-code-regression`).
 - `apps/vscode-extension/` now exists as a real workspace host that drives the shared browser runtime through a hidden webview and is gated by `npm run test:parity:vscode` against the verified golden corpus.
 
 ### 0.2 Not Fully Landed Yet
@@ -342,15 +342,15 @@ Rationale:
 
 `@marktodocx/core` owns the canonical conversion behavior:
 
-- Style and layout schemas.
+- Style and layout schemas (including complete `header`, `footer`, and `gutter` page margin values required by OOXML `<w:pgMar>`).
 - Markdown parsing.
 - Code block rendering and syntax highlighting.
-- Mermaid block extraction and replacement contract.
+- Mermaid block extraction, canonical Pele SVG rendering (`packages/core/src/mermaid/pele-renderer.js`) with a deterministic pure-JS text measurer, and replacement contract.
 - Local image resolution contract.
 - Shared image inlining logic built on top of the image-resolution contract.
-- Table and blockquote normalization rules.
+- Table and blockquote normalization rules (including wrapping contiguous inline child nodes of `<th>`/`<td>` in `<p>` so `html-to-docx` does not split inline code/formatting runs into extra paragraphs).
 - Full HTML document generation.
-- DOCX generation and post-processing.
+- DOCX generation and OOXML post-processing (`packages/core/src/docx/ooxml-sanitizer.js`) that repairs `html-to-docx` schema defects for strict Microsoft Word compatibility (`<w:sectPr>` placement at the end of `<w:body>`, integer `<w:pgMar>` attributes, deduplicated `<w:tblGrid>`, integer `<w:gridCol>`/`<w:tcW>`/`<w:tblW>` widths, valid `<w:tcBorders>` `w:val="nil"` instead of `w:sz="none"`, canonical ECMA-376 child ordering, orphaned media pruning, `[Content_Types].xml` media declarations, and DEFLATE ZIP packaging).
 - Fixture-driven parity utilities.
 
 `syntax-highlighter.js` belongs in core because it is pure JavaScript and has no DOM dependency.
@@ -367,6 +367,7 @@ Rationale:
 
 - `markdown-it`
 - `highlight.js`
+- `pele`
 - `html-to-docx`
 - `jszip`
 
@@ -536,9 +537,9 @@ This keeps the heavy browser dependency off the main CLI and skill path for non-
 
 Version pinning is mandatory for deterministic output:
 
-- one Mermaid version across the repository
+- one `pele` version across the repository (owned by `@marktodocx/core` and enforced in root `overrides` and `verifySharedDependencyVersions`)
 - one `html-to-docx` version across the repository
-- one Chromium version implicitly pinned by the pinned Puppeteer version used in `@marktodocx/runtime-node-mermaid`
+- one Chromium version implicitly pinned by the pinned Puppeteer version used in `@marktodocx/runtime-node-mermaid` (used solely for SVG-to-PNG Canvas rasterization, since Pele renders SVGs synchronously in Node and browser without DOM dependencies)
 
 The root workspace manifest should enforce this with `overrides` so workspaces cannot drift silently.
 
@@ -709,10 +710,10 @@ Mermaid is the highest-risk area for runtime drift.
 
 To keep parity credible:
 
-1. Pin one Mermaid version across the repository.
-2. Pin one Mermaid config and layout constant set.
-3. Use one canonical Mermaid SVG output as the reference parity artifact.
-4. Make the Node family rasterize Mermaid through the narrow Puppeteer-based helper package, while the browser family continues to rasterize in-host.
+1. Pin one `pele` (`obsidianmd/pele`) version across the repository in `@marktodocx/core` and root `overrides`.
+2. Render Mermaid diagrams to SVG inside `@marktodocx/core` using Pele with a fixed pure-JS deterministic `TextMeasurer` (`DETERMINISTIC_PELE_MEASURER`), so SVG geometry and declared DOCX dimensions do not drift between browser Canvas text measurement, Node, operating systems, or CI fonts.
+3. Use that canonical Pele SVG output as the reference parity artifact and derive Canvas PNG dimensions directly from Pele's deterministic `width`/`height` at `MERMAID_RENDER_SCALE`.
+4. Make the Node family rasterize the canonical Pele SVG to PNG through the narrow Puppeteer-based helper package (`@marktodocx/runtime-node-mermaid`, injecting bundled Noto Sans SC fonts when CJK characters are present), while the browser family continues to rasterize in-host on native Canvas.
 5. Do not introduce a silent degraded mode into the default path.
 
 See §4.6 for the concrete pinning and Puppeteer mechanism rules.

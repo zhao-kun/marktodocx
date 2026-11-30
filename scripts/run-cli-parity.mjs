@@ -14,6 +14,7 @@ import {
   formatDifferences,
   resolveFromRepoRoot,
 } from './lib/docx-parity.mjs';
+import { validateDocxOoxml } from './lib/ooxml-validator.mjs';
 
 const execFile = promisify(execFileCallback);
 const manifestPath = resolveFromRepoRoot('test-markdown', '__golden__', 'manifest.json');
@@ -96,6 +97,15 @@ async function main() {
             `CLI execution failed for ${fixture.id}.`,
             error.stderr?.trim() || error.stdout?.trim() || error.message,
           ].filter(Boolean).join('\n'),
+        });
+        continue;
+      }
+
+      const ooxmlErrors = await validateDocxOoxml(await fs.readFile(currentDocxPath));
+      if (ooxmlErrors.length > 0) {
+        failures.push({
+          id: fixture.id,
+          message: `CLI OOXML validation errors:\n- ${ooxmlErrors.join('\n- ')}`,
         });
         continue;
       }

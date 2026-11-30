@@ -19,6 +19,7 @@ import {
   summarizeFixtureProvenance,
   writeJson,
 } from './lib/extension-parity.mjs';
+import { validateDocxOoxml } from './lib/ooxml-validator.mjs';
 
 const repoRoot = process.cwd();
 const manifestPath = path.resolve(repoRoot, 'test-markdown', '__golden__', 'manifest.json');
@@ -102,6 +103,10 @@ async function main() {
       }
 
       const result = await convertFixtureWithExtension(session, fixture);
+      const ooxmlErrors = await validateDocxOoxml(Buffer.from(result.base64, 'base64'));
+      if (ooxmlErrors.length > 0) {
+        throw new Error(`Generated golden for ${fixture.id} failed OOXML validation:\n- ${ooxmlErrors.join('\n- ')}`);
+      }
       const outputPath = path.resolve(repoRoot, fixture.goldenDocxPath);
       await saveDocxBase64(result.base64, outputPath);
 

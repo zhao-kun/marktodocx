@@ -81,10 +81,10 @@ test('summarize fixture provenance reports mixed values explicitly', () => {
   });
 });
 
-test('verifyPinnedMermaidVersion confirms root and browser runtime package pins match', async () => {
+test('verifyPinnedMermaidVersion confirms root and core package pele pins match', async () => {
   const versions = await verifyPinnedMermaidVersion();
 
-  assert.equal(versions.repoVersion, versions.browserRuntimeVersion);
+  assert.equal(versions.repoVersion, versions.coreVersion);
   assert.equal(typeof versions.repoVersion, 'string');
 });
 
@@ -93,6 +93,8 @@ test('verifySharedDependencyVersions confirms shared package pins do not drift a
 
   assert.equal(versions['html-to-docx'].root, versions['html-to-docx'].core);
   assert.equal(versions['markdown-it'].root, versions['markdown-it'].core);
-  assert.equal(versions.mermaid.root, versions.mermaid.runtimeBrowser);
-  assert.equal(versions.mermaid.extension, undefined);
+  assert.equal(versions.pele.root, versions.pele.core);
+  assert.equal(versions.pele.runtimeBrowser, undefined);
+  assert.equal(versions.pele.extension, undefined);
+  assert.deepEqual(versions.mermaid, {});
 });

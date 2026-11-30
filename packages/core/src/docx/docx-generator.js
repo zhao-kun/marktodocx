@@ -8,6 +8,12 @@ import {
 } from '../constants.js';
 import { resolveDocumentStyle } from '../style/document-style.js';
 import { resolveDocumentLayout } from '../style/document-layout.js';
+import {
+  collectReferencedRelationshipIds,
+  ensureMediaContentTypes,
+  pruneOrphanedMediaRelationships,
+  sanitizeDocumentXml,
+} from './ooxml-sanitizer.js';
 
 const EMUS_PER_PIXEL = 9525;
 
@@ -115,7 +121,7 @@ function computeMermaidDisplaySize(imageWidth, imageHeight, layoutMetrics) {
   };
 }
 
-async function patchMermaidImageExtents(docxData, layoutMetrics) {
+async function postProcessDocxPackage(docxData, layoutMetrics) {
   const zip = await JSZip.loadAsync(docxData);
   const documentXmlFile = zip.file('word/document.xml');
   const documentRelsFile = zip.file('word/_rels/document.xml.rels');
@@ -124,7 +130,7 @@ async function patchMermaidImageExtents(docxData, layoutMetrics) {
   }
 
   let documentXml = await documentXmlFile.async('string');
-  const documentRels = documentRelsFile ? await documentRelsFile.async('string') : '';
+  let documentRels = documentRelsFile ? await documentRelsFile.async('string') : '';
 
   const relTargetById = new Map();
   for (const match of documentRels.matchAll(/<Relationship[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"/g)) {
@@ -165,8 +171,47 @@ async function patchMermaidImageExtents(docxData, layoutMetrics) {
     documentXml = documentXml.replace(drawingBlock, updatedBlock);
   }
 
+  documentXml = sanitizeDocumentXml(documentXml, layoutMetrics);
   zip.file('word/document.xml', documentXml);
-  return zip.generateAsync({ type: 'uint8array' });
+
+  if (documentRelsFile) {
+    const auxiliaryXmls = [documentXml];
+    for (const [entryPath, entry] of Object.entries(zip.files)) {
+      if (!entry.dir && /^word\/(?:header|footer)\d*\.xml$/i.test(entryPath)) {
+        auxiliaryXmls.push(await entry.async('string'));
+      }
+    }
+
+    const referencedIds = collectReferencedRelationshipIds(auxiliaryXmls);
+    const pruned = pruneOrphanedMediaRelationships(documentRels, referencedIds);
+    documentRels = pruned.xml;
+    zip.file('word/_rels/document.xml.rels', documentRels);
+
+    for (const mediaPath of Object.keys(zip.files)) {
+      if (
+        !zip.files[mediaPath].dir &&
+        mediaPath.startsWith('word/media/') &&
+        !pruned.retainedMediaPaths.has(mediaPath)
+      ) {
+        zip.remove(mediaPath);
+      }
+    }
+  }
+
+  const contentTypesFile = zip.file('[Content_Types].xml');
+  if (contentTypesFile) {
+    const mediaPaths = Object.keys(zip.files).filter(
+      (entryPath) => !zip.files[entryPath].dir && entryPath.startsWith('word/media/')
+    );
+    const contentTypesXml = await contentTypesFile.async('string');
+    zip.file('[Content_Types].xml', ensureMediaContentTypes(contentTypesXml, mediaPaths));
+  }
+
+  return zip.generateAsync({
+    type: 'uint8array',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+  });
 }
 
 export async function generateDocx(
@@ -174,15 +219,21 @@ export async function generateDocx(
   resolvedStyle = resolveDocumentStyle(),
   layoutMetrics = resolveDocumentLayout(resolvedStyle.page.marginPreset)
 ) {
+  const margins = {
+    header: 720,
+    footer: 720,
+    gutter: 0,
+    ...layoutMetrics.pageMargins,
+  };
   const docxBuffer = await htmlToDocx(htmlDocument, null, {
     table: { row: { cantSplit: false } },
     pageSize: DOCX_PAGE_SIZE,
-    margins: layoutMetrics.pageMargins,
+    margins,
     footer: false,
     header: false,
   });
 
-  const patchedDocx = await patchMermaidImageExtents(docxBuffer, layoutMetrics);
+  const patchedDocx = await postProcessDocxPackage(docxBuffer, layoutMetrics);
   const uint8 = await toUint8Array(patchedDocx);
 
   if (uint8.byteLength === 0) {
