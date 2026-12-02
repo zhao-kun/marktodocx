@@ -38,6 +38,39 @@ const TABLE_CELL_BLOCK_TAGS = new Set([
   'UL',
 ]);
 
+const LIST_TAG_NAMES = new Set(['OL', 'UL']);
+
+const LIST_ITEM_COMPLEX_BLOCK_TAGS = new Set([
+  'ADDRESS',
+  'ARTICLE',
+  'ASIDE',
+  'BLOCKQUOTE',
+  'DETAILS',
+  'DIALOG',
+  'DIV',
+  'DL',
+  'FIELDSET',
+  'FIGURE',
+  'FOOTER',
+  'FORM',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'HEADER',
+  'HGROUP',
+  'HR',
+  'MAIN',
+  'NAV',
+  'PRE',
+  'SECTION',
+  'TABLE',
+]);
+
+const LIST_CONTINUATION_INDENT_PT = 36;
+
 function isTableCellBlockElement(node, nodeCtor) {
   return node.nodeType === nodeCtor.ELEMENT_NODE && TABLE_CELL_BLOCK_TAGS.has(node.tagName);
 }
@@ -255,6 +288,228 @@ function transformBlockquoteToTable(blockquote, doc, resolvedStyle, nodeCtor) {
   blockquote.replaceWith(table);
 }
 
+function isWhitespaceTextNode(node, nodeCtor) {
+  return node.nodeType === nodeCtor.TEXT_NODE && !node.nodeValue.trim();
+}
+
+function hasAncestorList(element) {
+  let parent = element.parentNode;
+  while (parent) {
+    if (LIST_TAG_NAMES.has(parent.tagName)) {
+      return true;
+    }
+    parent = parent.parentNode;
+  }
+  return false;
+}
+
+function applyContinuationIndent(paragraphEl, depth) {
+  const existingStyle = (paragraphEl.getAttribute('style') || '').trim();
+  if (/\bmargin-left\s*:/i.test(existingStyle)) {
+    return;
+  }
+
+  const indentDecl = `margin-left: ${depth * LIST_CONTINUATION_INDENT_PT}pt`;
+  const nextStyle = existingStyle
+    ? `${existingStyle.replace(/;\s*$/, '')}; ${indentDecl}`
+    : indentDecl;
+  paragraphEl.setAttribute('style', nextStyle);
+}
+
+function partitionListItemChildren(listItem, doc, nodeCtor) {
+  const leadNodes = [];
+  const hoistedNodes = [];
+  let trailingInlineBuffer = [];
+  let hasSeenLeadBlock = false;
+  let hasAnyLeadInline = false;
+  let hasStartedHoisting = false;
+
+  function flushTrailingInline() {
+    if (trailingInlineBuffer.length === 0) {
+      return;
+    }
+
+    const hasMeaningful = trailingInlineBuffer.some((node) => !isWhitespaceTextNode(node, nodeCtor));
+    if (hasMeaningful) {
+      const paragraph = doc.createElement('p');
+      for (const inlineNode of trailingInlineBuffer) {
+        paragraph.appendChild(inlineNode.cloneNode(true));
+      }
+      hoistedNodes.push(paragraph);
+    }
+    trailingInlineBuffer = [];
+  }
+
+  for (const childNode of [...listItem.childNodes]) {
+    if (hasStartedHoisting) {
+      if (
+        childNode.nodeType === nodeCtor.ELEMENT_NODE &&
+        (LIST_ITEM_COMPLEX_BLOCK_TAGS.has(childNode.tagName) ||
+          LIST_TAG_NAMES.has(childNode.tagName) ||
+          childNode.tagName === 'P')
+      ) {
+        flushTrailingInline();
+        hoistedNodes.push(childNode.cloneNode(true));
+      } else {
+        trailingInlineBuffer.push(childNode);
+      }
+      continue;
+    }
+
+    if (isWhitespaceTextNode(childNode, nodeCtor)) {
+      if (hasAnyLeadInline && !hasSeenLeadBlock) {
+        leadNodes.push(childNode.cloneNode(true));
+      }
+      continue;
+    }
+
+    if (childNode.nodeType === nodeCtor.TEXT_NODE) {
+      if (hasSeenLeadBlock) {
+        hasStartedHoisting = true;
+        trailingInlineBuffer.push(childNode);
+      } else {
+        hasAnyLeadInline = true;
+        leadNodes.push(childNode.cloneNode(true));
+      }
+      continue;
+    }
+
+    if (childNode.nodeType === nodeCtor.ELEMENT_NODE) {
+      if (LIST_ITEM_COMPLEX_BLOCK_TAGS.has(childNode.tagName)) {
+        hasStartedHoisting = true;
+        hoistedNodes.push(childNode.cloneNode(true));
+        continue;
+      }
+
+      if (childNode.tagName === 'P') {
+        if (!hasSeenLeadBlock && !hasAnyLeadInline) {
+          hasSeenLeadBlock = true;
+          leadNodes.push(childNode.cloneNode(true));
+        } else {
+          hasStartedHoisting = true;
+          hoistedNodes.push(childNode.cloneNode(true));
+        }
+        continue;
+      }
+
+      if (LIST_TAG_NAMES.has(childNode.tagName)) {
+        hasSeenLeadBlock = true;
+        leadNodes.push(childNode.cloneNode(true));
+        continue;
+      }
+
+      if (hasSeenLeadBlock) {
+        hasStartedHoisting = true;
+        trailingInlineBuffer.push(childNode);
+      } else {
+        hasAnyLeadInline = true;
+        leadNodes.push(childNode.cloneNode(true));
+      }
+    }
+  }
+
+  flushTrailingInline();
+  return { leadNodes, hoistedNodes };
+}
+
+function createContinuationList(sourceList, doc, startNumber) {
+  const nextList = doc.createElement(sourceList.tagName.toLowerCase());
+  const className = sourceList.getAttribute('class');
+  const styleAttr = sourceList.getAttribute('style');
+  if (className) {
+    nextList.setAttribute('class', className);
+  }
+  if (styleAttr) {
+    nextList.setAttribute('style', styleAttr);
+  }
+  if (sourceList.tagName === 'OL') {
+    nextList.setAttribute('start', String(startNumber));
+    nextList.setAttribute('data-start', String(startNumber));
+  }
+  return nextList;
+}
+
+function normalizeListElement(listEl, doc, nodeCtor, depth = 1) {
+  const isOrdered = listEl.tagName === 'OL';
+  const rawStart = isOrdered ? listEl.getAttribute('start') : null;
+  const parsedStart = rawStart !== null ? Number.parseInt(rawStart, 10) : 1;
+  const startNumber = Number.isFinite(parsedStart) && parsedStart >= 1 ? parsedStart : 1;
+
+  if (isOrdered && rawStart !== null && !listEl.getAttribute('data-start')) {
+    listEl.setAttribute('data-start', String(startNumber));
+  }
+
+  const listItems = [...listEl.children].filter((child) => child.tagName === 'LI');
+  for (const listItem of listItems) {
+    const nestedLists = [...listItem.children].filter((child) => LIST_TAG_NAMES.has(child.tagName));
+    for (const nestedList of nestedLists) {
+      normalizeListElement(nestedList, doc, nodeCtor, depth + 1);
+    }
+  }
+
+  const partitionedItems = listItems.map((listItem) => ({
+    listItem,
+    ...partitionListItemChildren(listItem, doc, nodeCtor),
+  }));
+
+  const needsSplit = partitionedItems.some((item) => item.hoistedNodes.length > 0);
+  if (!needsSplit) {
+    return;
+  }
+
+  const replacement = doc.createDocumentFragment();
+  let currentList = null;
+  let currentItemNumber = startNumber;
+
+  for (const { leadNodes, hoistedNodes } of partitionedItems) {
+    if (!currentList) {
+      currentList = createContinuationList(listEl, doc, currentItemNumber);
+    }
+
+    const nextItem = doc.createElement('li');
+    if (leadNodes.length === 0) {
+      const placeholder = doc.createElement('p');
+      placeholder.appendChild(doc.createTextNode(' '));
+      nextItem.appendChild(placeholder);
+    } else {
+      for (const leadNode of leadNodes) {
+        nextItem.appendChild(leadNode);
+      }
+    }
+
+    currentList.appendChild(nextItem);
+    currentItemNumber += 1;
+
+    if (hoistedNodes.length > 0) {
+      replacement.appendChild(currentList);
+      currentList = null;
+
+      for (const hoistedNode of hoistedNodes) {
+        if (hoistedNode.nodeType === nodeCtor.ELEMENT_NODE && hoistedNode.tagName === 'P') {
+          applyContinuationIndent(hoistedNode, depth);
+        }
+        replacement.appendChild(hoistedNode);
+      }
+    }
+  }
+
+  if (currentList) {
+    replacement.appendChild(currentList);
+  }
+
+  listEl.replaceWith(replacement);
+}
+
+function normalizeLists(doc, nodeCtor) {
+  const topLevelLists = [...doc.querySelectorAll('ol, ul')].filter(
+    (listEl) => !hasAncestorList(listEl)
+  );
+
+  for (const listEl of topLevelLists) {
+    normalizeListElement(listEl, doc, nodeCtor, 1);
+  }
+}
+
 export function normalizeTables(
   html,
   resolvedStyle = resolveDocumentStyle(),
@@ -308,6 +563,8 @@ export function normalizeTables(
     splitBlockquoteParagraphsOnBreaks(blockquote, doc);
     transformBlockquoteToTable(blockquote, doc, resolvedStyle, Node);
   }
+
+  normalizeLists(doc, Node);
 
   return doc.body.innerHTML;
 }

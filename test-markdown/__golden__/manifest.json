@@ -1,6 +1,6 @@
 {
-  "sourceSha": "d2289978f1e2719e950f4d7846d49f2249f570be",
-  "sourceTreeState": "clean",
+  "sourceSha": "mixed",
+  "sourceTreeState": "mixed",
   "fixtures": [
     {
       "id": "all-features",
@@ -137,6 +137,23 @@
       "markdownSha256": "a6f51170c779f7e5e5dcaffb60a45b4d1bc618d12359f7ce4cde3bd466302464",
       "styleOptionsSha256": "373b4d3bcbb80b338f3aaf58bfd5e120830227ecae8aa7049873612e8db16aca",
       "goldenDocxSha256": "bfa4433d317e68f33962103819b70c47f73a5ffbf9f1469d76fe23f8aa83c4f5"
+    },
+    {
+      "id": "list-blocks-regression",
+      "status": "verified",
+      "markdownPath": "test-markdown/list-blocks-regression.md",
+      "goldenDocxPath": "test-markdown/__golden__/list-blocks-regression.docx",
+      "category": "regression",
+      "notes": "Targeted regression fixture ensuring code blocks, tables, blockquotes, continuation paragraphs, and nested lists inside list items are preserved with continuous numbering.",
+      "styleOptions": {
+        "overrides": {},
+        "preset": "default"
+      },
+      "sourceSha": "835c95ec7f2632a6ec5c8ef902b6f900e97011f5",
+      "sourceTreeState": "dirty",
+      "markdownSha256": "f912b26aaee61c431dd4847185a1a3c0825c14e053c3f790f34e61ff9b713b0b",
+      "styleOptionsSha256": "373b4d3bcbb80b338f3aaf58bfd5e120830227ecae8aa7049873612e8db16aca",
+      "goldenDocxSha256": "a8bf6472b2d89b1abaa61bcac488e5276ce0e424f4d78af1af75e4bc23b3fd22"
     }
   ]
 }

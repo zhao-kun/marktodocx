@@ -19,7 +19,7 @@ The following pieces now exist in code rather than only in design:
 - The extension now routes live browser-host conversion through `@marktodocx/runtime-browser`, while compatibility shims remain for the still-thin host surface.
 - Golden fixture parity is driven by `test-markdown/__golden__/manifest.json` and the parity scripts rather than by ad hoc fixture comparison, and includes automated Microsoft Word OOXML schema validation (`scripts/lib/ooxml-validator.mjs`).
 - Mermaid diagrams are rendered to canonical SVG by `pele` (`obsidianmd/pele`) in `@marktodocx/core` using a deterministic pure-JS text measurer so browser and Node hosts produce identical SVGs and DOCX extents; host runtimes only rasterize the SVG to PNG.
-- Regression coverage now includes targeted fixtures for blockquote rendering, style propagation, page overflow behavior, and inline backtick code inside tables (`table-inline-code-regression`).
+- Regression coverage now includes targeted fixtures for blockquote rendering, style propagation, page overflow behavior, inline backtick code inside tables (`table-inline-code-regression`), and nested blocks inside list items (`list-blocks-regression`).
 - `apps/vscode-extension/` now exists as a real workspace host that drives the shared browser runtime through a hidden webview and is gated by `npm run test:parity:vscode` against the verified golden corpus.
 
 ### 0.2 Not Fully Landed Yet
@@ -348,7 +348,7 @@ Rationale:
 - Mermaid block extraction, canonical Pele SVG rendering (`packages/core/src/mermaid/pele-renderer.js`) with a deterministic pure-JS text measurer, and replacement contract.
 - Local image resolution contract.
 - Shared image inlining logic built on top of the image-resolution contract.
-- Table and blockquote normalization rules (including wrapping contiguous inline child nodes of `<th>`/`<td>` in `<p>` so `html-to-docx` does not split inline code/formatting runs into extra paragraphs).
+- Table, blockquote, and list normalization rules (wrapping contiguous inline child nodes of `<th>`/`<td>` in `<p>` so `html-to-docx` does not split inline code/formatting runs into extra paragraphs, and splitting lists around nested block children of `<li>` — code blocks, tables, blockquotes, Mermaid diagrams, and continuation paragraphs — with `<ol data-start>` numbering continuity and continuation indentation so `html-to-docx`'s `buildList` does not drop them).
 - Full HTML document generation.
 - DOCX generation and OOXML post-processing (`packages/core/src/docx/ooxml-sanitizer.js`) that repairs `html-to-docx` schema defects for strict Microsoft Word compatibility (`<w:sectPr>` placement at the end of `<w:body>`, integer `<w:pgMar>` attributes, deduplicated `<w:tblGrid>`, integer `<w:gridCol>`/`<w:tcW>`/`<w:tblW>` widths, valid `<w:tcBorders>` `w:val="nil"` instead of `w:sz="none"`, canonical ECMA-376 child ordering, orphaned media pruning, `[Content_Types].xml` media declarations, and DEFLATE ZIP packaging).
 - Fixture-driven parity utilities.

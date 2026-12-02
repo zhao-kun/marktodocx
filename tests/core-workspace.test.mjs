@@ -331,3 +331,71 @@ test('generateDocx produces Microsoft Word compliant OOXML for blockquotes, tabl
   const errors = await validateDocxOoxml(docxBytes);
   assert.deepEqual(errors, []);
 });
+
+test('list items with nested code blocks, tables, blockquotes, continuation paragraphs, and Mermaid diagrams are preserved', async () => {
+  const resolvedStyle = resolveDocumentStyle(DEFAULT_STYLE_OPTIONS);
+  const layout = resolveDocumentLayout(resolvedStyle.page.marginPreset);
+  const md = createMarkdownRenderer(resolvedStyle);
+  const oneByOnePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0ioAAAAASUVORK5CYII=';
+  const mermaidFragment = `<div class="mermaid-diagram">\n  <img src="${oneByOnePng}" alt="Mermaid diagram 1" width="1" height="1" style="width: 1px; height: 1px;" />\n</div>`;
+
+  const markdown = [
+    '1. First step.',
+    '',
+    '   ```bash',
+    '   ./update-guiyang.sh --plan',
+    '   ```',
+    '',
+    '   | 从哪里取 | 取什么 |',
+    '   | --- | --- |',
+    '   | `site.test.json` | 节点名称和 `config.json` |',
+    '',
+    '2. Second step.',
+    '',
+    '   Continuation paragraph under step 2.',
+    '',
+    '   > Nested quote inside step 2.',
+    '',
+    '   ```mermaid',
+    '   flowchart TD',
+    '     A --> B',
+    '   ```',
+    '',
+    '   - Nested bullet A',
+    '   - Nested bullet B',
+    '',
+    '3. Third step.',
+    '',
+    '## Custom start',
+    '',
+    '5. Custom start step.',
+  ].join('\n');
+
+  const rawHtml = md.render(markdown, { renderedMermaid: [mermaidFragment] });
+  const jsdomNormalized = normalizeTables(rawHtml, resolvedStyle, layout, createJsdomRuntime());
+  const domParserNormalized = normalizeTables(rawHtml, resolvedStyle, layout, createDomParserRuntime());
+  assert.equal(jsdomNormalized, domParserNormalized);
+
+  const htmlDoc = buildHtmlDocument(jsdomNormalized, resolvedStyle);
+  const docxBytes = await generateDocx(htmlDoc, resolvedStyle, layout);
+  assert.deepEqual(await validateDocxOoxml(docxBytes), []);
+
+  const zip = await JSZip.loadAsync(docxBytes);
+  const documentXml = await zip.file('word/document.xml').async('string');
+  const numberingXml = await zip.file('word/numbering.xml').async('string');
+
+  assert.equal(documentXml.includes('First step.'), true);
+  assert.equal(documentXml.includes('update-guiyang.sh'), true);
+  assert.equal(documentXml.includes('从哪里取'), true);
+  assert.equal(documentXml.includes('site.test.json'), true);
+  assert.equal(documentXml.includes('Continuation paragraph under step 2.'), true);
+  assert.equal(documentXml.includes('Nested quote inside step 2.'), true);
+  assert.equal(documentXml.includes('Mermaid diagram 1'), true);
+  assert.equal(documentXml.includes('Nested bullet A'), true);
+  assert.equal(documentXml.includes('Third step.'), true);
+  assert.equal(documentXml.includes('Custom start step.'), true);
+
+  const starts = [...numberingXml.matchAll(/<w:abstractNum w:abstractNumId="\d+">[\s\S]*?<w:start w:val="(\d+)"\/>[\s\S]*?<w:numFmt w:val="([^"]+)"\/>/g)]
+    .map((match) => `${match[2]}:${match[1]}`);
+  assert.deepEqual(starts, ['decimal:1', 'decimal:2', 'bullet:1', 'decimal:3', 'decimal:5']);
+});
