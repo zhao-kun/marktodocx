@@ -2,7 +2,7 @@
   "name": "marktodocx-vscode-extension",
   "displayName": "marktodocx",
   "description": "Convert Markdown to DOCX in VS Code using the shared browser runtime family.",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "publisher": "zhao-kun",
   "license": "MIT",
   "author": {
@@ -47,21 +47,21 @@
       "explorer/context": [
         {
           "command": "marktodocx.convertToDocx",
-          "when": "resourceExtname == .md || resourceExtname == .markdown",
+          "when": "resourceExtname =~ /^\\.(md|markdown)$/i",
           "group": "navigation"
         }
       ],
       "editor/context": [
         {
           "command": "marktodocx.convertToDocx",
-          "when": "resourceLangId == markdown",
+          "when": "resourceLangId == markdown || resourceExtname =~ /^\\.(md|markdown)$/i",
           "group": "navigation"
         }
       ],
       "editor/title": [
         {
           "command": "marktodocx.convertToDocx",
-          "when": "resourceLangId == markdown",
+          "when": "resourceLangId == markdown || resourceExtname =~ /^\\.(md|markdown)$/i",
           "group": "navigation"
         }
       ]

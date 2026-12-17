@@ -1031,7 +1031,7 @@ Goal:
 
 Implementation note after Epic 5:
 
-- `apps/vscode-extension/` now exists as a real workspace package with extension activation, the `marktodocx.convertToDocx` command, and explorer/editor context-menu entries.
+- `apps/vscode-extension/` now exists as a real workspace package with extension activation, the `marktodocx.convertToDocx` command, and explorer/editor/editor-title menu entries gated on case-insensitive `.md`/`.markdown` extensions (in addition to `resourceLangId == markdown` in editor menus, so Markdown files assigned specialized language IDs such as `SKILL.md` keep the action visible).
 - The webview host (`src/webview-host.js`) creates a retained hidden webview that bundles `@marktodocx/runtime-browser` via Vite, exchanges `READY`/`CONVERT`/`CONVERT_RESULT` messages with the extension main process, and returns DOCX bytes through a base64 transport.
 - Host-side helpers in `src/convert.js` build the shared runtime inputs from the workspace: `collectWorkspaceImageMap` mirrors the Chrome extension's image map shape, `getMarkdownRelativeDir` computes `mdRelativeDir` against the workspace root, and `resolveVsCodeStyleOptionsFromValues` maps `marktodocx.*` settings through `resolveNodeStyleOptions` so VSCode and CLI share one style schema.
 - Parity is gated by `scripts/run-vscode-parity.mjs`, which drives `convertMarkdownToDocx` end-to-end through a fake VSCode API and a webview host that reuses the existing Puppeteer-backed Chrome extension session as the shared browser runtime, so the VSCode host wiring is validated against the same verified golden corpus.

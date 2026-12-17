@@ -164,3 +164,64 @@ test('VSCode convert flow drives the host pipeline end-to-end on a fixture', asy
     await fs.rm(tempDir, { recursive: true, force: true });
   }
 });
+
+test('VSCode manifest menu clauses match .md/.markdown files even with non-markdown language IDs', async () => {
+  const manifestPath = path.resolve(process.cwd(), 'apps/vscode-extension/package.json');
+  const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+  const menus = manifest.contributes?.menus || {};
+
+  function matchesWhenClause(whenClause, { resourceLangId, resourceExtname }) {
+    const terms = whenClause.split('||').map((part) => part.trim());
+    return terms.some((term) => {
+      const eqMatch = term.match(/^(\w+)\s*==\s*(.+)$/);
+      if (eqMatch) {
+        const [, key, expected] = eqMatch;
+        const actual = key === 'resourceLangId' ? resourceLangId : resourceExtname;
+        return actual === expected;
+      }
+      const regexMatch = term.match(/^(\w+)\s*=~\s*\/(.+)\/([a-z]*)$/);
+      if (regexMatch) {
+        const [, key, pattern, flags] = regexMatch;
+        const actual = key === 'resourceLangId' ? resourceLangId : resourceExtname;
+        return typeof actual === 'string' && new RegExp(pattern, flags).test(actual);
+      }
+      return false;
+    });
+  }
+
+  for (const menuKey of ['explorer/context', 'editor/context', 'editor/title']) {
+    const entry = menus[menuKey]?.find((item) => item.command === 'marktodocx.convertToDocx');
+    assert.ok(entry, `Missing marktodocx.convertToDocx entry in ${menuKey}`);
+
+    assert.equal(
+      matchesWhenClause(entry.when, { resourceLangId: 'markdown', resourceExtname: '.md' }),
+      true,
+      `${menuKey} should match README.zh-CN.md`
+    );
+    assert.equal(
+      matchesWhenClause(entry.when, { resourceLangId: 'skill', resourceExtname: '.md' }),
+      true,
+      `${menuKey} should match SKILL.md with specialized language ID`
+    );
+    assert.equal(
+      matchesWhenClause(entry.when, { resourceLangId: 'instructions', resourceExtname: '.MD' }),
+      true,
+      `${menuKey} should match uppercase .MD files`
+    );
+    assert.equal(
+      matchesWhenClause(entry.when, { resourceLangId: 'plaintext', resourceExtname: '.markdown' }),
+      true,
+      `${menuKey} should match .markdown files regardless of language ID`
+    );
+    assert.equal(
+      matchesWhenClause(entry.when, { resourceLangId: 'javascript', resourceExtname: '.js' }),
+      false,
+      `${menuKey} should not match non-Markdown files`
+    );
+    assert.equal(
+      matchesWhenClause(entry.when, { resourceLangId: 'mdx', resourceExtname: '.mdx' }),
+      false,
+      `${menuKey} should not match .mdx files`
+    );
+  }
+});
